@@ -118,7 +118,7 @@ server <- function(input, output, session) {
         
         showNotification(
           "数据刷新成功！",
-          type = "success",
+          type = "message",
           duration = 3
         )
         
@@ -149,7 +149,7 @@ server <- function(input, output, session) {
           
           showNotification(
             "手动更新成功！",
-            type = "success",
+            type = "message",
             duration = 3
           )
         } else {
@@ -447,7 +447,7 @@ server <- function(input, output, session) {
       if (result$success) {
         showNotification(
           paste("清理完成，删除了", result$deleted_records, "条记录"),
-          type = "success"
+          type = "message"
         )
         # 刷新数据
         load_initial_data()
@@ -490,13 +490,13 @@ server <- function(input, output, session) {
     tryCatch({
       setup_scheduler(
         interval_days = input$update_interval,
-        query_hours = input$query_hours
+        start_immediately = TRUE
       )
       values$scheduler_running <- TRUE
       
       showNotification(
         "调度器启动成功！",
-        type = "success",
+        type = "message",
         duration = 3
       )
       
@@ -516,7 +516,7 @@ server <- function(input, output, session) {
       
       showNotification(
         "调度器已停止！",
-        type = "success",
+        type = "message",
         duration = 3
       )
       
@@ -533,19 +533,21 @@ server <- function(input, output, session) {
   observeEvent(input$test_api, {
     output$api_test_result <- renderText({
       withProgress(message = "测试API连接...", value = 0, {
+        start_time <- Sys.time()
         result <- test_api_connection()
+        end_time <- Sys.time()
+        response_time <- round(as.numeric(difftime(end_time, start_time, units = "secs")) * 1000, 2)
         
-        if (result$success) {
+        if (result) {
           paste(
             "✓ API连接成功",
-            paste("响应时间:", result$response_time, "ms"),
+            paste("响应时间:", response_time, "ms"),
             paste("测试时间:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
             sep = "\n"
           )
         } else {
           paste(
             "✗ API连接失败",
-            paste("错误信息:", result$error),
             paste("测试时间:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
             sep = "\n"
           )
@@ -558,19 +560,19 @@ server <- function(input, output, session) {
   observeEvent(input$backup_db, {
     output$db_operation_result <- renderText({
       withProgress(message = "备份数据库...", value = 0, {
-        result <- backup_database()
+        backup_file <- backup_database()
         
-        if (result$success) {
+        if (!is.null(backup_file) && backup_file != "") {
           paste(
             "✓ 数据库备份成功",
-            paste("备份文件:", result$backup_file),
+            paste("备份文件:", backup_file),
             paste("备份时间:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
             sep = "\n"
           )
         } else {
           paste(
             "✗ 数据库备份失败",
-            paste("错误信息:", result$error),
+            paste("备份时间:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
             sep = "\n"
           )
         }
@@ -594,9 +596,15 @@ server <- function(input, output, session) {
     
     output$db_operation_result <- renderText({
       withProgress(message = "重新初始化数据库...", value = 0, {
-        result <- init_database(force = TRUE)
-        
-        if (result) {
+        tryCatch({
+          # 先删除现有数据库文件
+          if (file.exists(DB_CONFIG$db_path)) {
+            file.remove(DB_CONFIG$db_path)
+          }
+          
+          # 重新初始化
+          init_database()
+          
           # 重新加载数据
           load_initial_data()
           
@@ -605,9 +613,13 @@ server <- function(input, output, session) {
             paste("初始化时间:", format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
             sep = "\n"
           )
-        } else {
-          "✗ 数据库初始化失败"
-        }
+        }, error = function(e) {
+          paste(
+            "✗ 数据库初始化失败",
+            paste("错误:", e$message),
+            sep = "\n"
+          )
+        })
       })
     })
   })
