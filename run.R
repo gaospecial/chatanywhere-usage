@@ -56,17 +56,20 @@ cat("Dashboard将在浏览器中打开\n")
 cat("如果没有自动打开，请访问显示的URL\n")
 cat("按 Ctrl+C 或 Esc 停止应用\n\n")
 
+# 加载配置
+source("config/config.R")
+
 # 运行Shiny应用
 tryCatch({
   shiny::runApp(
     appDir = "dashboard",
-    host = "127.0.0.1",
-    port = 3838,
-    launch.browser = TRUE
+    host = DASHBOARD_CONFIG$host,
+    port = DASHBOARD_CONFIG$port,
+    launch.browser = DASHBOARD_CONFIG$launch_browser
   )
 }, error = function(e) {
   cat("✗ 启动Dashboard失败:", e$message, "\n")
-  cat("请检查端口3838是否被占用，或尝试修改端口号。\n")
+  cat("请检查端口", DASHBOARD_CONFIG$port, "是否被占用，或尝试修改端口号。\n")
 }, interrupt = function(e) {
   cat("\n\nDashboard已停止。\n")
 })

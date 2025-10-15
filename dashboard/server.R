@@ -204,7 +204,7 @@ server <- function(input, output, session) {
   # 最近使用记录表
   output$recent_usage <- DT::renderDataTable({
     recent_data <- values$filtered_data %>%
-      arrange(desc(timestamp)) %>%
+      arrange(desc(.data$timestamp)) %>%
       head(100)
     
     create_data_table(recent_data, page_length = 10)

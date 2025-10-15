@@ -1,5 +1,8 @@
 # Dashboard UI界面
 
+# 加载必要的库
+library(shinycssloaders)
+
 # 定义UI
 ui <- dashboardPage(
   
@@ -22,24 +25,26 @@ ui <- dashboardPage(
       br(),
       h4("数据筛选", style = "color: white; margin-left: 15px;"),
       
-      dateRangeInput(
-        "date_range",
-        "选择日期范围:",
-        start = Sys.Date() - 30,
-        end = Sys.Date(),
-        format = "yyyy-mm-dd",
-        language = "zh-CN",
-        style = "margin-left: 15px; margin-right: 15px;"
+      div(style = "margin-left: 15px; margin-right: 15px;",
+        dateRangeInput(
+          "date_range",
+          "选择日期范围:",
+          start = Sys.Date() - 30,
+          end = Sys.Date(),
+          format = "yyyy-mm-dd",
+          language = "zh-CN"
+        )
       ),
       
       # 模型选择器
-      selectInput(
-        "model_filter",
-        "选择模型:",
-        choices = c("全部" = "%"),
-        selected = "%",
-        multiple = FALSE,
-        style = "margin-left: 15px; margin-right: 15px;"
+      div(style = "margin-left: 15px; margin-right: 15px;",
+        selectInput(
+          "model_filter",
+          "选择模型:",
+          choices = c("全部" = "%"),
+          selected = "%",
+          multiple = FALSE
+        )
       ),
       
       # 刷新按钮

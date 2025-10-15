@@ -67,16 +67,13 @@ init_database <- function() {
       )
     ")
     
-    # 插入默认配置
-    default_configs <- data.frame(
-      key = c("last_update", "auto_update_enabled", "update_interval_days"),
-      value = c("1970-01-01 00:00:00", "true", "7"),
-      description = c("最后更新时间", "是否启用自动更新", "更新间隔天数"),
-      stringsAsFactors = FALSE
-    )
-    
-    dbWriteTable(con, "system_config", default_configs, 
-                 append = TRUE, row.names = FALSE)
+    # 插入默认配置（使用INSERT OR IGNORE避免重复）
+    dbExecute(con, "
+      INSERT OR IGNORE INTO system_config (key, value, description) VALUES 
+      ('last_update', '1970-01-01 00:00:00', '最后更新时间'),
+      ('auto_update_enabled', 'true', '是否启用自动更新'),
+      ('update_interval_days', '7', '更新间隔天数')
+    ")
     
     cat("数据库初始化完成！\n")
     cat("数据库路径:", DB_CONFIG$db_path, "\n")
@@ -85,8 +82,11 @@ init_database <- function() {
     tables <- dbListTables(con)
     cat("创建的表:", paste(tables, collapse = ", "), "\n")
     
+    return(TRUE)
+    
   }, error = function(e) {
     cat("数据库初始化失败:", e$message, "\n")
+    return(FALSE)
   }, finally = {
     dbDisconnect(con)
   })

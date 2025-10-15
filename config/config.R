@@ -24,10 +24,10 @@ SCHEDULER_CONFIG <- list(
 
 # Dashboard配置
 DASHBOARD_CONFIG <- list(
-  port = 3838,
+  port = 8080,
   host = "127.0.0.1",
-  title = "ChatAnywhere API 用量监控",
-  theme = "flatly"
+  launch_browser = TRUE,
+  auto_reload = TRUE
 )
 
 # 日志配置
