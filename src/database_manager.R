@@ -14,77 +14,126 @@ suppressPackageStartupMessages({
 # source("config/config.R")
 # source("config/database_setup.R")
 
-#' 保存使用数据到数据库
-#' @param usage_data 要保存的使用数据
+#' 保存使用数据到数据库（支持多个API KEY）
+#' @param usage_data_list 要保存的使用数据列表（按API KEY分组）或单个data.frame
 #' @return 操作结果列表
-save_usage_data <- function(usage_data) {
+save_usage_data <- function(usage_data_list) {
   
-  if (is.null(usage_data) || nrow(usage_data) == 0) {
+  # 兼容旧版本：如果传入的是data.frame，转换为列表
+  if (is.data.frame(usage_data_list)) {
+    # 检查是否有api_key_name列
+    if ("api_key_name" %in% names(usage_data_list)) {
+      # 按api_key_name分组
+      usage_data_list <- split(usage_data_list, usage_data_list$api_key_name)
+    } else {
+      # 使用默认KEY名称
+      usage_data_list <- list(default = usage_data_list)
+    }
+  }
+  
+  if (is.null(usage_data_list) || length(usage_data_list) == 0) {
     cat("没有数据需要保存\n")
     return(list(success = TRUE, records_added = 0, records_updated = 0))
   }
   
-  cat("开始保存", nrow(usage_data), "条记录到数据库...\n")
+  cat("\n开始保存数据到数据库...\n")
   
   con <- dbConnect(SQLite(), DB_CONFIG$db_path)
-  records_added <- 0
-  records_updated <- 0
+  total_records_added <- 0
+  total_records_updated <- 0
   
   tryCatch({
     dbBegin(con)
     
-    for (i in 1:nrow(usage_data)) {
-      row <- usage_data[i, ]
+    # 遍历每个API KEY的数据
+    for (key_name in names(usage_data_list)) {
+      usage_data <- usage_data_list[[key_name]]
       
-      # 检查记录是否已存在（基于时间）
-      existing <- dbGetQuery(con, 
-        "SELECT id FROM usage_records WHERE time = ?",
-        params = list(as.character(row$time))
+      if (is.null(usage_data) || nrow(usage_data) == 0) {
+        next
+      }
+      
+      cat("\n保存 API KEY [", key_name, "] 的", nrow(usage_data), "条记录...\n", sep = "")
+      
+      records_added <- 0
+      records_updated <- 0
+      
+      # 确保API KEY信息存在于api_keys表中
+      existing_key <- dbGetQuery(con, 
+        "SELECT id FROM api_keys WHERE key_name = ?",
+        params = list(key_name)
       )
       
-      if (nrow(existing) > 0) {
-        # 更新现有记录
+      if (nrow(existing_key) == 0) {
+        # 插入新的API KEY信息
+        display_name <- paste0("KEY_", key_name)
         dbExecute(con, "
-          UPDATE usage_records 
-          SET prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, 
-              request_count = ?, cost = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE time = ?
-        ", params = list(
-          row$prompt_tokens %||% 0,
-          row$completion_tokens %||% 0,
-          row$total_tokens %||% 0,
-          row$request_count %||% 0,
-          row$cost %||% 0,
-          as.character(row$time)
-        ))
-        records_updated <- records_updated + 1
-        
-      } else {
-        # 插入新记录
-        dbExecute(con, "
-          INSERT INTO usage_records 
-          (time, prompt_tokens, completion_tokens, total_tokens, request_count, cost)
-          VALUES (?, ?, ?, ?, ?, ?)
-        ", params = list(
-          as.character(row$time),
-          row$prompt_tokens %||% 0,
-          row$completion_tokens %||% 0,
-          row$total_tokens %||% 0,
-          row$request_count %||% 0,
-          row$cost %||% 0
-        ))
-        records_added <- records_added + 1
+          INSERT INTO api_keys (key_name, display_name)
+          VALUES (?, ?)
+        ", params = list(key_name, display_name))
+        cat("  新增API KEY信息:", display_name, "\n")
       }
+      
+      # 保存使用记录
+      for (i in 1:nrow(usage_data)) {
+        row <- usage_data[i, ]
+        
+        # 检查记录是否已存在（基于API KEY和时间）
+        existing <- dbGetQuery(con, 
+          "SELECT id FROM usage_records WHERE api_key_name = ? AND time = ?",
+          params = list(key_name, as.character(row$time))
+        )
+        
+        if (nrow(existing) > 0) {
+          # 更新现有记录
+          dbExecute(con, "
+            UPDATE usage_records 
+            SET prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, 
+                request_count = ?, cost = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE api_key_name = ? AND time = ?
+          ", params = list(
+            row$prompt_tokens %||% 0,
+            row$completion_tokens %||% 0,
+            row$total_tokens %||% 0,
+            row$request_count %||% 0,
+            row$cost %||% 0,
+            key_name,
+            as.character(row$time)
+          ))
+          records_updated <- records_updated + 1
+          
+        } else {
+          # 插入新记录
+          dbExecute(con, "
+            INSERT INTO usage_records 
+            (api_key_name, time, prompt_tokens, completion_tokens, total_tokens, request_count, cost)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          ", params = list(
+            key_name,
+            as.character(row$time),
+            row$prompt_tokens %||% 0,
+            row$completion_tokens %||% 0,
+            row$total_tokens %||% 0,
+            row$request_count %||% 0,
+            row$cost %||% 0
+          ))
+          records_added <- records_added + 1
+        }
+      }
+      
+      cat("  完成！新增:", records_added, "条，更新:", records_updated, "条\n")
+      total_records_added <- total_records_added + records_added
+      total_records_updated <- total_records_updated + records_updated
     }
     
     dbCommit(con)
     
-    cat("数据保存完成！新增:", records_added, "条，更新:", records_updated, "条\n")
+    cat("\n所有数据保存完成！总计新增:", total_records_added, "条，更新:", total_records_updated, "条\n")
     
     return(list(
       success = TRUE,
-      records_added = records_added,
-      records_updated = records_updated
+      records_added = total_records_added,
+      records_updated = total_records_updated
     ))
     
   }, error = function(e) {
@@ -164,7 +213,69 @@ query_usage_data <- function(start_date = NULL, end_date = NULL, model = NULL, l
   })
 }
 
-#' 获取数据库统计信息
+#' 获取所有API KEY列表
+#' @return API KEY列表
+get_api_keys_from_db <- function() {
+  con <- dbConnect(SQLite(), DB_CONFIG$db_path)
+  
+  tryCatch({
+    result <- dbGetQuery(con, "
+      SELECT key_name, display_name, is_active 
+      FROM api_keys 
+      WHERE is_active = 1
+      ORDER BY key_name
+    ")
+    return(result)
+  }, error = function(e) {
+    cat("获取API KEY列表失败:", e$message, "\n")
+    return(data.frame())
+  }, finally = {
+    dbDisconnect(con)
+  })
+}
+
+#' 获取按API KEY分组的统计信息
+#' @param api_key_name API KEY名称（可选，为NULL时返回所有KEY的统计）
+#' @return 统计信息列表
+get_stats_by_api_key <- function(api_key_name = NULL) {
+  con <- dbConnect(SQLite(), DB_CONFIG$db_path)
+  
+  tryCatch({
+    where_clause <- if (!is.null(api_key_name)) {
+      paste0("WHERE api_key_name = '", api_key_name, "'")
+    } else {
+      ""
+    }
+    
+    # 按API KEY统计
+    api_key_stats <- dbGetQuery(con, paste0("
+      SELECT 
+        api_key_name,
+        COUNT(*) as record_count,
+        SUM(total_tokens) as total_tokens,
+        SUM(prompt_tokens) as total_prompt_tokens,
+        SUM(completion_tokens) as total_completion_tokens,
+        SUM(request_count) as total_requests,
+        SUM(cost) as total_cost,
+        MIN(time) as earliest_time,
+        MAX(time) as latest_time
+      FROM usage_records
+      ", where_clause, "
+      GROUP BY api_key_name
+      ORDER BY api_key_name
+    "))
+    
+    return(api_key_stats)
+    
+  }, error = function(e) {
+    cat("获取API KEY统计失败:", e$message, "\n")
+    return(data.frame())
+  }, finally = {
+    dbDisconnect(con)
+  })
+}
+
+#' 获取数据库统计信息（支持多API KEY）
 #' @return 统计信息列表
 get_database_stats <- function() {
   
@@ -174,9 +285,12 @@ get_database_stats <- function() {
     # 总记录数
     total_records <- dbGetQuery(con, "SELECT COUNT(*) as count FROM usage_records")$count
     
-    # 按小时统计（替代模型统计，因为新数据结构没有model字段）
+    # 按API KEY统计
+    api_key_stats <- get_stats_by_api_key()
+    
+    # 按小时统计
     hourly_stats <- dbGetQuery(con, "
-      SELECT time, 
+      SELECT api_key_name, time, 
              total_tokens, 
              request_count, 
              cost,
@@ -193,16 +307,16 @@ get_database_stats <- function() {
       FROM usage_records
     ")
     
-    # 每日统计
+    # 每日统计（按API KEY分组）
     daily_stats <- dbGetQuery(con, "
-      SELECT DATE(time) as date, 
+      SELECT api_key_name, DATE(time) as date, 
              SUM(request_count) as requests,
              SUM(total_tokens) as total_tokens,
              SUM(cost) as total_cost
       FROM usage_records 
-      GROUP BY DATE(time)
-      ORDER BY date DESC
-      LIMIT 30
+      GROUP BY api_key_name, DATE(time)
+      ORDER BY date DESC, api_key_name
+      LIMIT 100
     ")
     
     # 总计统计
@@ -225,6 +339,7 @@ get_database_stats <- function() {
     
     return(list(
       total_records = total_records,
+      api_key_stats = api_key_stats,
       hourly_stats = hourly_stats,
       time_range = time_range,
       daily_stats = daily_stats,
@@ -253,6 +368,14 @@ log_update <- function(records_added = 0, records_updated = 0, status = "SUCCESS
   con <- dbConnect(SQLite(), DB_CONFIG$db_path)
   
   tryCatch({
+    # 确保所有参数都是标量
+    records_added <- if (length(records_added) == 0) 0 else as.integer(records_added[1])
+    records_updated <- if (length(records_updated) == 0) 0 else as.integer(records_updated[1])
+    status <- if (length(status) == 0) "SUCCESS" else as.character(status[1])
+    error_message <- if (is.null(error_message) || length(error_message) == 0) NA else as.character(error_message[1])
+    query_hours <- if (is.null(query_hours) || length(query_hours) == 0) NA else as.numeric(query_hours[1])
+    api_response_time <- if (is.null(api_response_time) || length(api_response_time) == 0) NA else as.numeric(api_response_time[1])
+    
     dbExecute(con, "
       INSERT INTO update_logs 
       (records_added, records_updated, status, error_message, query_hours, api_response_time)

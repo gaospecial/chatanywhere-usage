@@ -13,20 +13,22 @@ suppressPackageStartupMessages({
 # Note: config.R is now loaded by app.R to avoid path issues
 # source("config/config.R")
 
-#' 从API获取使用数据
+#' 从API获取使用数据（单个API KEY）
+#' @param api_key API密钥
+#' @param api_key_name API密钥名称
 #' @param hours 查询最近多少小时的数据，默认为配置中的值
 #' @param model 模型过滤器，默认为"%"（所有模型）
 #' @return 包含使用数据的data.frame，失败时返回NULL
-fetch_usage_data <- function(hours = SCHEDULER_CONFIG$update_hours, model = "%") {
+fetch_usage_data_single <- function(api_key, api_key_name, hours = SCHEDULER_CONFIG$update_hours, model = "%") {
   
-  cat("开始获取API使用数据...\n")
+  cat("\n开始获取API使用数据 [", api_key_name, "]...\n", sep = "")
   cat("查询参数: hours =", hours, ", model =", model, "\n")
   
   # 准备请求
   api_url <- API_CONFIG$base_url
   
   headers <- c(
-    'Authorization' = get_api_key(),
+    'Authorization' = api_key,
     'Content-Type' = 'application/json'
   )
   
@@ -179,7 +181,73 @@ clean_usage_data <- function(raw_data) {
   return(cleaned_data)
 }
 
-#' 获取增量数据
+#' 从API获取所有API KEY的使用数据
+#' @param hours 查询最近多少小时的数据，默认为配置中的值
+#' @param model 模型过滤器，默认为"%"（所有模型）
+#' @return 包含所有API KEY使用数据的列表
+fetch_usage_data_all <- function(hours = SCHEDULER_CONFIG$update_hours, model = "%") {
+  
+  cat("\n========================================\n")
+  cat("开始获取所有API KEY的使用数据\n")
+  cat("========================================\n")
+  
+  # 获取所有API KEY
+  all_keys <- tryCatch({
+    get_all_api_keys()
+  }, error = function(e) {
+    cat("获取API KEY列表失败:", e$message, "\n")
+    return(list())
+  })
+  
+  if (length(all_keys) == 0) {
+    cat("没有找到任何API KEY\n")
+    return(list())
+  }
+  
+  # 存储所有结果
+  all_results <- list()
+  
+  # 遍历所有API KEY
+  for (key_info in all_keys) {
+    key_name <- key_info$name
+    api_key <- key_info$key
+    
+    cat("\n----------------------------------------\n")
+    cat("处理 API KEY:", key_info$display_name, "\n")
+    cat("----------------------------------------\n")
+    
+    # 获取该KEY的数据
+    usage_data <- fetch_usage_data_single(
+      api_key = api_key,
+      api_key_name = key_name,
+      hours = hours,
+      model = model
+    )
+    
+    # 如果成功获取数据，添加API KEY名称列
+    if (!is.null(usage_data) && nrow(usage_data) > 0) {
+      usage_data$api_key_name <- key_name
+      all_results[[key_name]] <- usage_data
+      cat("✓ 成功获取", nrow(usage_data), "条记录\n")
+    } else {
+      cat("✗ 未获取到数据\n")
+    }
+    
+    # 避免请求过快，稍作延迟
+    if (length(all_keys) > 1) {
+      Sys.sleep(1)
+    }
+  }
+  
+  cat("\n========================================\n")
+  cat("所有API KEY数据获取完成\n")
+  cat("成功获取", length(all_results), "/", length(all_keys), "个API KEY的数据\n")
+  cat("========================================\n\n")
+  
+  return(all_results)
+}
+
+#' 获取增量数据（兼容旧版本）
 #' 只获取自上次更新以来的新数据
 #' @param last_update_time 上次更新时间
 #' @return 新的使用数据
@@ -196,7 +264,8 @@ fetch_incremental_data <- function(last_update_time = NULL) {
   
   cat("获取增量数据，时间范围:", hours, "小时\n")
   
-  return(fetch_usage_data(hours = hours))
+  # 使用新的多KEY函数
+  return(fetch_usage_data_all(hours = hours))
 }
 
 #' 验证数据完整性

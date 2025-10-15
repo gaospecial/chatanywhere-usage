@@ -48,6 +48,9 @@ server <- function(input, output, session) {
     
     # 更新模型选择器
     update_model_choices()
+    
+    # 更新 API KEY 选择器
+    update_api_key_choices()
   })
   
   # 加载初始数据
@@ -80,6 +83,26 @@ server <- function(input, output, session) {
     }
   }
   
+  # 更新 API KEY 选择器
+  update_api_key_choices <- function() {
+    tryCatch({
+      # 从数据库获取所有 API KEY
+      api_keys <- get_api_keys_from_db()
+      
+      if (nrow(api_keys) > 0) {
+        choices <- c("全部" = "all")
+        for (i in 1:nrow(api_keys)) {
+          key_name <- api_keys$key_name[i]
+          display_name <- api_keys$display_name[i]
+          choices[display_name] <- key_name
+        }
+        updateSelectInput(session, "api_key_filter", choices = choices)
+      }
+    }, error = function(e) {
+      cat("更新API KEY选择器失败:", e$message, "\n")
+    })
+  }
+  
   # 数据筛选
   observe({
     req(input$date_range)
@@ -94,6 +117,12 @@ server <- function(input, output, session) {
           as.Date(!!sym(time_col)) >= input$date_range[1],
           as.Date(!!sym(time_col)) <= input$date_range[2]
         )
+    }
+    
+    # API KEY 筛选
+    if (!is.null(input$api_key_filter) && input$api_key_filter != "all" && nrow(filtered) > 0) {
+      filtered <- filtered %>%
+        filter(api_key_name == input$api_key_filter)
     }
     
     # 注意：新数据结构没有model字段，所以移除模型筛选

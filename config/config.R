@@ -24,7 +24,7 @@ SCHEDULER_CONFIG <- list(
 
 # Dashboard配置
 DASHBOARD_CONFIG <- list(
-  port = 3838,
+  port = 3839,  # 改用 3839 端口避免冲突
   host = "127.0.0.1",
   launch_browser = TRUE,
   refresh_interval = 30  # 秒
@@ -44,6 +44,47 @@ get_api_key <- function() {
     stop("请设置环境变量 CHATANYWHERE_API_KEY")
   }
   return(api_key)
+}
+
+# 获取所有API KEY
+get_all_api_keys <- function() {
+  # 从环境变量中获取所有以 CHATANYWHERE_API_KEY 开头的变量
+  all_env <- Sys.getenv()
+  api_key_vars <- names(all_env)[grepl("^CHATANYWHERE_API_KEY", names(all_env))]
+  
+  # 按变量名排序，确保编号的KEY在前
+  api_key_vars <- sort(api_key_vars)
+  
+  # 提取所有API KEY
+  api_keys <- list()
+  
+  for (var_name in api_key_vars) {
+    key_value <- all_env[[var_name]]
+    if (key_value != "" && nchar(key_value) > 0) {
+      
+      # 提取KEY的编号或使用变量名
+      if (var_name == "CHATANYWHERE_API_KEY") {
+        key_name <- "default"
+      } else {
+        # 从 CHATANYWHERE_API_KEY_1 中提取 "1"
+        key_name <- sub("CHATANYWHERE_API_KEY_", "", var_name)
+      }
+      
+      api_keys[[key_name]] <- list(
+        name = key_name,
+        key = key_value,
+        # 截取KEY的前8位和后4位用于显示
+        display_name = paste0("KEY_", key_name, " (", substr(key_value, 1, 8), "...", substr(key_value, nchar(key_value)-3, nchar(key_value)), ")")
+      )
+    }
+  }
+  
+  if (length(api_keys) == 0) {
+    stop("未找到任何 CHATANYWHERE_API_KEY 环境变量")
+  }
+  
+  cat("找到", length(api_keys), "个API KEY\n")
+  return(api_keys)
 }
 
 # 验证配置

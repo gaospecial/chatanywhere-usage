@@ -39,6 +39,17 @@ ui <- dashboardPage(
         )
       ),
       
+      # API KEY 选择器
+      div(style = "margin-left: 15px; margin-right: 15px;",
+        selectInput(
+          "api_key_filter",
+          "选择 API KEY:",
+          choices = c("全部" = "all"),
+          selected = "all",
+          multiple = FALSE
+        )
+      ),
+      
       # 模型选择器
       div(style = "margin-left: 15px; margin-right: 15px;",
         selectInput(

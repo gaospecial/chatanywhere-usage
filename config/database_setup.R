@@ -22,24 +22,39 @@ init_database <- function() {
   con <- dbConnect(SQLite(), DB_CONFIG$db_path)
   
   tryCatch({
-    # 创建使用记录表（按小时聚合的数据）
+    # 创建使用记录表（按小时聚合的数据，支持多个API KEY）
     dbExecute(con, "
       CREATE TABLE IF NOT EXISTS usage_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        time DATETIME NOT NULL UNIQUE,
+        api_key_name TEXT NOT NULL,
+        time DATETIME NOT NULL,
         prompt_tokens INTEGER NOT NULL DEFAULT 0,
         completion_tokens INTEGER NOT NULL DEFAULT 0,
         total_tokens INTEGER NOT NULL DEFAULT 0,
         request_count INTEGER NOT NULL DEFAULT 0,
         cost REAL NOT NULL DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(api_key_name, time)
       )
     ")
     
     # 创建索引以提高查询性能
+    dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_api_key_time ON usage_records(api_key_name, time)")
     dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_time ON usage_records(time)")
     dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_cost ON usage_records(cost)")
+    
+    # 创建API KEY信息表
+    dbExecute(con, "
+      CREATE TABLE IF NOT EXISTS api_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key_name TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        is_active INTEGER DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    ")
     
     # 创建数据更新日志表
     dbExecute(con, "
