@@ -8,9 +8,10 @@ suppressPackageStartupMessages({
 })
 
 # 加载其他模块
-source("config/config.R")
-source("src/data_collector.R")
-source("src/database_manager.R")
+# Note: These are now loaded by app.R to avoid path issues
+# source("config/config.R")
+# source("src/data_collector.R")
+# source("src/database_manager.R")
 
 # 全局变量存储调度任务
 .scheduler_tasks <- list()

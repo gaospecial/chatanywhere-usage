@@ -10,8 +10,9 @@ suppressPackageStartupMessages({
 })
 
 # 加载配置和其他模块
-source("config/config.R")
-source("config/database_setup.R")
+# Note: These are now loaded by app.R to avoid path issues
+# source("config/config.R")
+# source("config/database_setup.R")
 
 #' 保存使用数据到数据库
 #' @param usage_data 要保存的使用数据
@@ -35,27 +36,26 @@ save_usage_data <- function(usage_data) {
     for (i in 1:nrow(usage_data)) {
       row <- usage_data[i, ]
       
-      # 检查记录是否已存在
+      # 检查记录是否已存在（基于时间）
       existing <- dbGetQuery(con, 
-        "SELECT id FROM usage_records WHERE request_id = ?",
-        params = list(row$request_id)
+        "SELECT id FROM usage_records WHERE time = ?",
+        params = list(as.character(row$time))
       )
       
       if (nrow(existing) > 0) {
         # 更新现有记录
         dbExecute(con, "
           UPDATE usage_records 
-          SET timestamp = ?, model = ?, tokens = ?, cost = ?, 
-              prompt_tokens = ?, completion_tokens = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE request_id = ?
+          SET prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, 
+              request_count = ?, cost = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE time = ?
         ", params = list(
-          as.character(row$timestamp),
-          row$model,
-          row$tokens,
-          row$cost,
           row$prompt_tokens %||% 0,
           row$completion_tokens %||% 0,
-          row$request_id
+          row$total_tokens %||% 0,
+          row$request_count %||% 0,
+          row$cost %||% 0,
+          as.character(row$time)
         ))
         records_updated <- records_updated + 1
         
@@ -63,16 +63,15 @@ save_usage_data <- function(usage_data) {
         # 插入新记录
         dbExecute(con, "
           INSERT INTO usage_records 
-          (timestamp, model, tokens, cost, request_id, prompt_tokens, completion_tokens)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          (time, prompt_tokens, completion_tokens, total_tokens, request_count, cost)
+          VALUES (?, ?, ?, ?, ?, ?)
         ", params = list(
-          as.character(row$timestamp),
-          row$model,
-          row$tokens,
-          row$cost,
-          row$request_id,
+          as.character(row$time),
           row$prompt_tokens %||% 0,
-          row$completion_tokens %||% 0
+          row$completion_tokens %||% 0,
+          row$total_tokens %||% 0,
+          row$request_count %||% 0,
+          row$cost %||% 0
         ))
         records_added <- records_added + 1
       }
@@ -118,12 +117,12 @@ query_usage_data <- function(start_date = NULL, end_date = NULL, model = NULL, l
     params <- list()
     
     if (!is.null(start_date)) {
-      where_conditions <- c(where_conditions, "timestamp >= ?")
+      where_conditions <- c(where_conditions, "time >= ?")
       params <- c(params, list(as.character(start_date)))
     }
     
     if (!is.null(end_date)) {
-      where_conditions <- c(where_conditions, "timestamp <= ?")
+      where_conditions <- c(where_conditions, "time <= ?")
       params <- c(params, list(as.character(end_date)))
     }
     
@@ -139,7 +138,7 @@ query_usage_data <- function(start_date = NULL, end_date = NULL, model = NULL, l
       sql <- paste(sql, "WHERE", paste(where_conditions, collapse = " AND "))
     }
     
-    sql <- paste(sql, "ORDER BY timestamp DESC")
+    sql <- paste(sql, "ORDER BY time DESC")
     
     if (!is.null(limit)) {
       sql <- paste(sql, "LIMIT", limit)
@@ -150,7 +149,7 @@ query_usage_data <- function(start_date = NULL, end_date = NULL, model = NULL, l
     
     # 转换时间戳
     if (nrow(result) > 0) {
-      result$timestamp <- as.POSIXct(result$timestamp, tz = "UTC")
+      result$time <- as.POSIXct(result$time, tz = "UTC")
       result$created_at <- as.POSIXct(result$created_at, tz = "UTC")
       result$updated_at <- as.POSIXct(result$updated_at, tz = "UTC")
     }
@@ -175,30 +174,46 @@ get_database_stats <- function() {
     # 总记录数
     total_records <- dbGetQuery(con, "SELECT COUNT(*) as count FROM usage_records")$count
     
-    # 模型统计
-    model_stats <- dbGetQuery(con, "
-      SELECT model, COUNT(*) as count, SUM(tokens) as total_tokens, SUM(cost) as total_cost
+    # 按小时统计（替代模型统计，因为新数据结构没有model字段）
+    hourly_stats <- dbGetQuery(con, "
+      SELECT time, 
+             total_tokens, 
+             request_count, 
+             cost,
+             prompt_tokens,
+             completion_tokens
       FROM usage_records 
-      GROUP BY model 
-      ORDER BY count DESC
+      ORDER BY time DESC
+      LIMIT 10
     ")
     
     # 时间范围
     time_range <- dbGetQuery(con, "
-      SELECT MIN(timestamp) as earliest, MAX(timestamp) as latest
+      SELECT MIN(time) as earliest, MAX(time) as latest
       FROM usage_records
     ")
     
     # 每日统计
     daily_stats <- dbGetQuery(con, "
-      SELECT DATE(timestamp) as date, 
-             COUNT(*) as requests,
-             SUM(tokens) as total_tokens,
+      SELECT DATE(time) as date, 
+             SUM(request_count) as requests,
+             SUM(total_tokens) as total_tokens,
              SUM(cost) as total_cost
       FROM usage_records 
-      GROUP BY DATE(timestamp)
+      GROUP BY DATE(time)
       ORDER BY date DESC
       LIMIT 30
+    ")
+    
+    # 总计统计
+    total_stats <- dbGetQuery(con, "
+      SELECT 
+        SUM(total_tokens) as total_tokens,
+        SUM(prompt_tokens) as total_prompt_tokens,
+        SUM(completion_tokens) as total_completion_tokens,
+        SUM(request_count) as total_requests,
+        SUM(cost) as total_cost
+      FROM usage_records
     ")
     
     # 最近更新信息
@@ -210,9 +225,10 @@ get_database_stats <- function() {
     
     return(list(
       total_records = total_records,
-      model_stats = model_stats,
+      hourly_stats = hourly_stats,
       time_range = time_range,
       daily_stats = daily_stats,
+      total_stats = total_stats,
       last_update = last_update
     ))
     
@@ -301,7 +317,7 @@ cleanup_old_data <- function(days_to_keep = 365) {
   tryCatch({
     # 查询要删除的记录数
     count_query <- dbGetQuery(con, "
-      SELECT COUNT(*) as count FROM usage_records WHERE timestamp < ?
+      SELECT COUNT(*) as count FROM usage_records WHERE time < ?
     ", params = list(as.character(cutoff_date)))
     
     records_to_delete <- count_query$count
@@ -309,7 +325,7 @@ cleanup_old_data <- function(days_to_keep = 365) {
     if (records_to_delete > 0) {
       # 删除旧记录
       dbExecute(con, "
-        DELETE FROM usage_records WHERE timestamp < ?
+        DELETE FROM usage_records WHERE time < ?
       ", params = list(as.character(cutoff_date)))
       
       # 清理更新日志

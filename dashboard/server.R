@@ -3,6 +3,30 @@
 # 定义服务器逻辑
 server <- function(input, output, session) {
   
+  # 在 server 函数内部加载必要的工具函数
+  # 注意：这些函数应该已经在 app.R 中加载了，这里只是确保它们在正确的环境中可用
+  if (!exists("check_database", mode = "function")) {
+    # 获取正确的项目根目录
+    # 当 shinyApp 运行时，工作目录应该已经是项目根目录
+    current_dir <- getwd()
+    
+    # 检查是否在 dashboard 目录中
+    if (basename(current_dir) == "dashboard") {
+      project_root <- dirname(current_dir)
+      setwd(project_root)  # 切换到项目根目录
+    } else {
+      project_root <- current_dir
+    }
+    
+    # 加载所有依赖
+    source(file.path(project_root, "config/config.R"), local = TRUE)
+    source(file.path(project_root, "config/database_setup.R"), local = TRUE)
+    source(file.path(project_root, "src/database_manager.R"), local = TRUE)
+    source(file.path(project_root, "src/data_collector.R"), local = TRUE)
+    source(file.path(project_root, "src/scheduler.R"), local = TRUE)
+    source(file.path(project_root, "dashboard/utils.R"), local = TRUE)
+  }
+  
   # 响应式数据
   values <- reactiveValues(
     usage_data = data.frame(),
@@ -14,7 +38,8 @@ server <- function(input, output, session) {
   # 初始化
   observe({
     # 初始化数据库
-    if (!check_database()) {
+    db_check <- check_database()
+    if (!db_check$success) {
       init_database()
     }
     
@@ -57,24 +82,21 @@ server <- function(input, output, session) {
   
   # 数据筛选
   observe({
-    req(input$date_range, input$model_filter)
+    req(input$date_range)
     
     filtered <- values$usage_data
     
     # 日期筛选
-    if (!is.null(input$date_range)) {
+    if (!is.null(input$date_range) && nrow(filtered) > 0) {
+      time_col <- "time"
       filtered <- filtered %>%
         filter(
-          as.Date(timestamp) >= input$date_range[1],
-          as.Date(timestamp) <= input$date_range[2]
+          as.Date(!!sym(time_col)) >= input$date_range[1],
+          as.Date(!!sym(time_col)) <= input$date_range[2]
         )
     }
     
-    # 模型筛选
-    if (input$model_filter != "%") {
-      filtered <- filtered %>%
-        filter(model == input$model_filter)
-    }
+    # 注意：新数据结构没有model字段，所以移除模型筛选
     
     values$filtered_data <- filtered
   })
@@ -203,11 +225,16 @@ server <- function(input, output, session) {
   
   # 最近使用记录表
   output$recent_usage <- DT::renderDataTable({
-    recent_data <- values$filtered_data %>%
-      arrange(desc(.data$timestamp)) %>%
-      head(100)
-    
-    create_data_table(recent_data, page_length = 10)
+    if (nrow(values$filtered_data) > 0) {
+      time_col <- "time"
+      recent_data <- values$filtered_data %>%
+        arrange(desc(!!sym(time_col))) %>%
+        head(100)
+      
+      create_data_table(recent_data, page_length = 10)
+    } else {
+      DT::datatable(data.frame(message = "暂无数据"))
+    }
   })
   
   # === 详细分析页面输出 ===

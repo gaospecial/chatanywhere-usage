@@ -74,12 +74,12 @@ create_daily_trend_plot <- function(data) {
   
   # 按日期聚合数据
   daily_data <- data %>%
-    mutate(date = as.Date(timestamp)) %>%
+    mutate(date = as.Date(time)) %>%
     group_by(date) %>%
     summarise(
-      total_tokens = sum(tokens, na.rm = TRUE),
+      total_tokens = sum(total_tokens, na.rm = TRUE),
       total_cost = sum(cost, na.rm = TRUE),
-      requests = n(),
+      requests = sum(request_count, na.rm = TRUE),
       .groups = 'drop'
     ) %>%
     arrange(date)
@@ -125,7 +125,7 @@ create_daily_trend_plot <- function(data) {
   return(p)
 }
 
-#' 生成模型使用分布饼图
+#' 生成Token类型分布饼图
 #' @param data 使用数据
 #' @return plotly图表
 create_model_distribution_plot <- function(data) {
@@ -134,22 +134,25 @@ create_model_distribution_plot <- function(data) {
     return(plotly_empty("暂无数据"))
   }
   
-  # 按模型聚合数据
-  model_data <- data %>%
-    group_by(model) %>%
-    summarise(
-      total_tokens = sum(tokens, na.rm = TRUE),
-      total_cost = sum(cost, na.rm = TRUE),
-      requests = n(),
-      .groups = 'drop'
-    ) %>%
-    arrange(desc(total_tokens))
+  # 按Token类型聚合数据（由于没有model字段，改为显示Token类型分布）
+  token_data <- data.frame(
+    type = c("Prompt Tokens", "Completion Tokens"),
+    tokens = c(
+      sum(data$prompt_tokens, na.rm = TRUE),
+      sum(data$completion_tokens, na.rm = TRUE)
+    )
+  ) %>%
+    filter(tokens > 0)
+  
+  if (nrow(token_data) == 0) {
+    return(plotly_empty("暂无Token数据"))
+  }
   
   # 创建饼图
   p <- plot_ly(
-    model_data,
-    labels = ~model,
-    values = ~total_tokens,
+    token_data,
+    labels = ~type,
+    values = ~tokens,
     type = 'pie',
     textinfo = 'label+percent',
     textposition = 'outside',
@@ -161,7 +164,7 @@ create_model_distribution_plot <- function(data) {
     )
   ) %>%
     layout(
-      title = list(text = "模型使用分布", font = list(size = 16)),
+      title = list(text = "Token类型分布", font = list(size = 16)),
       showlegend = TRUE,
       legend = list(orientation = "v", x = 1.02, y = 0.5)
     )
@@ -181,15 +184,15 @@ create_hourly_heatmap <- function(data) {
   # 按小时和星期聚合数据
   hourly_data <- data %>%
     mutate(
-      hour = hour(timestamp),
-      weekday = wday(timestamp, label = TRUE, abbr = FALSE)
+      hour = hour(as.POSIXct(time)),
+      weekday = wday(as.POSIXct(time), label = TRUE, abbr = FALSE)
     ) %>%
     group_by(weekday, hour) %>%
     summarise(
-      total_requests = n(),
+      total_requests = sum(request_count, na.rm = TRUE),
       .groups = 'drop'
     ) %>%
-    complete(weekday, hour = 0:23, fill = list(total_requests = 0))
+    tidyr::complete(weekday, hour = 0:23, fill = list(total_requests = 0))
   
   # 创建热力图
   p <- plot_ly(
@@ -226,7 +229,7 @@ create_cost_trend_plot <- function(data) {
   
   # 按日期聚合数据并计算累计成本
   cost_data <- data %>%
-    mutate(date = as.Date(timestamp)) %>%
+    mutate(date = as.Date(time)) %>%
     group_by(date) %>%
     summarise(
       daily_cost = sum(cost, na.rm = TRUE),
@@ -314,15 +317,16 @@ create_data_table <- function(data, page_length = 10) {
   # 格式化数据
   display_data <- data %>%
     mutate(
-      timestamp = format(timestamp, "%Y-%m-%d %H:%M:%S"),
-      cost = paste0("$", format(round(cost, 4), nsmall = 4))
+      formatted_time = format(as.POSIXct(time), "%Y-%m-%d %H:%M:%S"),
+      formatted_cost = paste0("$", format(round(cost, 4), nsmall = 4))
     ) %>%
     select(
-      时间 = timestamp,
-      模型 = model,
-      Token数量 = tokens,
-      费用 = cost,
-      请求ID = request_id
+      时间 = formatted_time,
+      总Token数 = total_tokens,
+      Prompt_Tokens = prompt_tokens,
+      Completion_Tokens = completion_tokens,
+      请求数 = request_count,
+      费用 = formatted_cost
     )
   
   DT::datatable(
@@ -335,13 +339,7 @@ create_data_table <- function(data, page_length = 10) {
       language = list(
         search = "搜索:",
         lengthMenu = "显示 _MENU_ 条记录",
-        info = "显示第 _START_ 到 _END_ 条记录，共 _TOTAL_ 条",
-        paginate = list(
-          first = "首页",
-          last = "末页",
-          next = "下一页",
-          previous = "上一页"
-        )
+        info = "显示第 _START_ 到 _END_ 条记录，共 _TOTAL_ 条"
       )
     ),
     extensions = 'Buttons',
@@ -367,20 +365,67 @@ calculate_summary_stats <- function(data) {
   }
   
   summary_stats <- list(
-    total_requests = nrow(data),
-    total_tokens = sum(data$tokens, na.rm = TRUE),
+    total_requests = sum(data$request_count, na.rm = TRUE),
+    total_tokens = sum(data$total_tokens, na.rm = TRUE),
     total_cost = sum(data$cost, na.rm = TRUE),
-    avg_tokens_per_request = round(mean(data$tokens, na.rm = TRUE), 0),
-    avg_cost_per_request = round(mean(data$cost, na.rm = TRUE), 4),
-    unique_models = length(unique(data$model)),
+    avg_tokens_per_request = round(sum(data$total_tokens, na.rm = TRUE) / sum(data$request_count, na.rm = TRUE), 0),
+    avg_cost_per_request = round(sum(data$cost, na.rm = TRUE) / sum(data$request_count, na.rm = TRUE), 4),
+    unique_models = 1,  # 新数据结构没有model字段
     date_range = paste(
-      format(min(data$timestamp, na.rm = TRUE), "%Y-%m-%d"),
+      format(min(as.POSIXct(data$time), na.rm = TRUE), "%Y-%m-%d"),
       "至",
-      format(max(data$timestamp, na.rm = TRUE), "%Y-%m-%d")
+      format(max(as.POSIXct(data$time), na.rm = TRUE), "%Y-%m-%d")
     )
   )
   
   return(summary_stats)
+}
+
+#' 检查数据库连接和状态
+#' @return 数据库状态信息
+check_database <- function() {
+  tryCatch({
+    # 检查数据库文件是否存在
+    db_path <- "data/usage.db"
+    if (!file.exists(db_path)) {
+      return(list(
+        success = FALSE,
+        message = "数据库文件不存在"
+      ))
+    }
+    
+    # 连接数据库
+    con <- RSQLite::dbConnect(RSQLite::SQLite(), db_path)
+    on.exit(RSQLite::dbDisconnect(con))
+    
+    # 检查表是否存在
+    tables <- RSQLite::dbListTables(con)
+    required_tables <- c("usage_records", "system_config", "update_logs")
+    
+    missing_tables <- setdiff(required_tables, tables)
+    if (length(missing_tables) > 0) {
+      return(list(
+        success = FALSE,
+        message = paste("缺少数据表:", paste(missing_tables, collapse = ", "))
+      ))
+    }
+    
+    # 检查记录数
+    record_count <- RSQLite::dbGetQuery(con, "SELECT COUNT(*) as count FROM usage_records")$count
+    
+    return(list(
+      success = TRUE,
+      message = "数据库连接正常",
+      record_count = record_count,
+      tables = tables
+    ))
+    
+  }, error = function(e) {
+    return(list(
+      success = FALSE,
+      message = paste("数据库检查失败:", e$message)
+    ))
+  })
 }
 
 #' 生成预测分析
@@ -399,11 +444,11 @@ generate_forecast <- function(data, days_ahead = 7) {
   tryCatch({
     # 按日期聚合数据
     daily_data <- data %>%
-      mutate(date = as.Date(timestamp)) %>%
+      mutate(date = as.Date(time)) %>%
       group_by(date) %>%
       summarise(
         daily_cost = sum(cost, na.rm = TRUE),
-        daily_tokens = sum(tokens, na.rm = TRUE),
+        daily_tokens = sum(total_tokens, na.rm = TRUE),
         .groups = 'drop'
       ) %>%
       arrange(date)

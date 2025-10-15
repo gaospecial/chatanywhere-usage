@@ -24,10 +24,10 @@ SCHEDULER_CONFIG <- list(
 
 # Dashboard配置
 DASHBOARD_CONFIG <- list(
-  port = 8080,
+  port = 3838,
   host = "127.0.0.1",
   launch_browser = TRUE,
-  auto_reload = TRUE
+  refresh_interval = 30  # 秒
 )
 
 # 日志配置

@@ -22,26 +22,24 @@ init_database <- function() {
   con <- dbConnect(SQLite(), DB_CONFIG$db_path)
   
   tryCatch({
-    # 创建使用记录表
+    # 创建使用记录表（按小时聚合的数据）
     dbExecute(con, "
       CREATE TABLE IF NOT EXISTS usage_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        timestamp DATETIME NOT NULL,
-        model TEXT NOT NULL,
-        tokens INTEGER NOT NULL,
-        cost REAL NOT NULL,
-        request_id TEXT UNIQUE,
-        prompt_tokens INTEGER DEFAULT 0,
-        completion_tokens INTEGER DEFAULT 0,
+        time DATETIME NOT NULL UNIQUE,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        request_count INTEGER NOT NULL DEFAULT 0,
+        cost REAL NOT NULL DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     ")
     
     # 创建索引以提高查询性能
-    dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_timestamp ON usage_records(timestamp)")
-    dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_model ON usage_records(model)")
-    dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_request_id ON usage_records(request_id)")
+    dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_time ON usage_records(time)")
+    dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_cost ON usage_records(cost)")
     
     # 创建数据更新日志表
     dbExecute(con, "

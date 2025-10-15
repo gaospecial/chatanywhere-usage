@@ -1,7 +1,10 @@
 # Dashboard UI界面
 
 # 加载必要的库
+library(shinydashboard)
 library(shinycssloaders)
+library(plotly)
+library(DT)
 
 # 定义UI
 ui <- dashboardPage(

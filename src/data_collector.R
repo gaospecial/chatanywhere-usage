@@ -10,7 +10,8 @@ suppressPackageStartupMessages({
 })
 
 # 加载配置
-source("config/config.R")
+# Note: config.R is now loaded by app.R to avoid path issues
+# source("config/config.R")
 
 #' 从API获取使用数据
 #' @param hours 查询最近多少小时的数据，默认为配置中的值
@@ -105,14 +106,23 @@ fetch_usage_data <- function(hours = SCHEDULER_CONFIG$update_hours, model = "%")
 #' @return 清洗后的data.frame
 clean_usage_data <- function(raw_data) {
   
-  if (nrow(raw_data) == 0) {
+  if (length(raw_data) == 0) {
     return(data.frame())
   }
   
   cat("开始清洗数据...\n")
   
-  # 确保必要的列存在
-  required_cols <- c("timestamp", "model", "tokens", "cost")
+  # 转换为data.frame
+  if (is.list(raw_data) && !is.data.frame(raw_data)) {
+    raw_data <- bind_rows(raw_data)
+  }
+  
+  if (nrow(raw_data) == 0) {
+    return(data.frame())
+  }
+  
+  # 确保必要的列存在（根据API实际返回的字段）
+  required_cols <- c("time", "promptTokens", "completionTokens", "totalTokens", "cost")
   missing_cols <- setdiff(required_cols, names(raw_data))
   
   if (length(missing_cols) > 0) {
@@ -123,54 +133,47 @@ clean_usage_data <- function(raw_data) {
   # 数据类型转换和清洗
   cleaned_data <- raw_data %>%
     mutate(
-      # 时间戳处理
-      timestamp = case_when(
-        is.character(timestamp) ~ as.POSIXct(timestamp, tz = "UTC"),
-        is.numeric(timestamp) ~ as.POSIXct(timestamp, origin = "1970-01-01", tz = "UTC"),
-        TRUE ~ timestamp
+      # 时间戳处理 - API返回的是time字段
+      time = case_when(
+        is.character(time) ~ as.POSIXct(time, tz = "UTC"),
+        is.numeric(time) ~ as.POSIXct(time, origin = "1970-01-01", tz = "UTC"),
+        TRUE ~ as.POSIXct(time)
       ),
       
-      # 确保数值类型
-      tokens = as.integer(tokens),
-      cost = as.numeric(cost),
-      
-      # 处理可选字段
-      prompt_tokens = if("prompt_tokens" %in% names(raw_data)) as.integer(prompt_tokens) else 0L,
-      completion_tokens = if("completion_tokens" %in% names(raw_data)) as.integer(completion_tokens) else 0L,
-      
-      # 生成request_id（如果不存在）
-      request_id = if("request_id" %in% names(raw_data)) {
-        request_id
-      } else {
-        paste0("req_", format(timestamp, "%Y%m%d_%H%M%S"), "_", row_number())
-      }
+      # 确保数值类型 - 使用API实际返回的字段名
+      prompt_tokens = as.integer(promptTokens),
+      completion_tokens = as.integer(completionTokens),
+      total_tokens = as.integer(totalTokens),
+      request_count = if("count" %in% names(raw_data)) as.integer(count) else 1L,
+      cost = as.numeric(cost)
     ) %>%
+    
+    # 选择需要的列
+    select(time, prompt_tokens, completion_tokens, total_tokens, request_count, cost) %>%
     
     # 过滤无效数据
     filter(
-      !is.na(timestamp),
-      !is.na(tokens),
+      !is.na(time),
+      !is.na(total_tokens),
       !is.na(cost),
-      tokens >= 0,
+      total_tokens >= 0,
       cost >= 0
     ) %>%
     
-    # 去重（基于request_id）
-    distinct(request_id, .keep_all = TRUE) %>%
+    # 去重（基于时间）
+    distinct(time, .keep_all = TRUE) %>%
     
     # 排序
-    arrange(timestamp)
+    arrange(time)
   
   cat("数据清洗完成，有效记录:", nrow(cleaned_data), "条\n")
   
   # 数据质量检查
   if (nrow(cleaned_data) > 0) {
-    cat("时间范围:", min(cleaned_data$timestamp), "到", max(cleaned_data$timestamp), "\n")
-    cat("模型分布:\n")
-    model_summary <- cleaned_data %>% 
-      count(model, sort = TRUE) %>%
-      head(5)
-    print(model_summary)
+    cat("时间范围:", min(cleaned_data$time), "到", max(cleaned_data$time), "\n")
+    cat("总tokens:", sum(cleaned_data$total_tokens), "\n")
+    cat("总费用:", round(sum(cleaned_data$cost), 2), "\n")
+    cat("总请求数:", sum(cleaned_data$request_count), "\n")
   }
   
   return(cleaned_data)
